@@ -59,6 +59,9 @@
  */
 
 import { randomBytes, createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { lstatSync, statSync, readFileSync, writeFileSync, renameSync, unlinkSync } from 'node:fs';
+import { dirname, isAbsolute } from 'node:path';
+import { OAuthClientInformationFullSchema } from '@modelcontextprotocol/sdk/shared/auth.js';
 import type { Response } from 'express';
 import type { OAuthServerProvider, AuthorizationParams } from '@modelcontextprotocol/sdk/server/auth/provider.js';
 import type { OAuthRegisteredClientsStore } from '@modelcontextprotocol/sdk/server/auth/clients.js';
@@ -114,6 +117,8 @@ const CONSENT_TTL_MS = 10 * 60 * 1000;
  * operator must read off the screen.
  */
 const MAX_CLIENTS = 100;
+const MAX_PERSISTED_CLIENTS = 32;
+const MAX_CLIENT_STORE_BYTES = 1024 * 1024;
 const MAX_CLIENT_NAME_LENGTH = 64;
 const MAX_REDIRECT_URIS = 10;
 const MAX_URI_LENGTH = 512;
@@ -132,6 +137,8 @@ export interface MailcowOAuthOptions {
   issuerUrl: URL;
   /** Scopes this server understands. Defaults to SUPPORTED_SCOPES. */
   scopesSupported?: string[];
+  /** Optional private file for approved DCR registrations. Tokens stay in memory. */
+  clientStorePath?: string;
   /**
    * Called with a grant id whenever a grant is revoked or expires.
    *
@@ -261,6 +268,60 @@ class InMemoryClientsStore implements OAuthRegisteredClientsStore {
    * configured client silently disappears and the vendor cannot authenticate.
    */
   private seeded = new Set<string>();
+  /** Only clients that completed an authorization-code exchange survive restart. */
+  private durable = new Map<string, OAuthClientInformationFull>();
+
+  constructor(private readonly path?: string, private readonly issuer?: string) {
+    if (!path) return;
+    try {
+      if (!isAbsolute(path)) throw new Error('path must be absolute');
+      const parent = statSync(dirname(path));
+      if (!parent.isDirectory() || (process.platform !== 'win32' && (parent.mode & 0o077))) {
+        throw new Error('client store directory is not private');
+      }
+      let stat;
+      try { stat = lstatSync(path); } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === 'ENOENT') return;
+        throw e;
+      }
+      if (!stat.isFile() || stat.size > MAX_CLIENT_STORE_BYTES ||
+          (process.platform !== 'win32' && (stat.mode & 0o077))) throw new Error('invalid client store file');
+      const data = JSON.parse(readFileSync(path, 'utf8'));
+      if (data.version !== 1 || data.issuer !== issuer || !Array.isArray(data.clients) ||
+          data.clients.length > MAX_PERSISTED_CLIENTS) throw new Error('invalid client store data');
+      for (const raw of data.clients) {
+        const client = sanitizeClient(OAuthClientInformationFullSchema.parse(raw));
+        if (!client.client_id || this.durable.has(client.client_id) || !client.redirect_uris.length) throw new Error('invalid stored client');
+        this.durable.set(client.client_id, client);
+        this.clients.set(client.client_id, client);
+      }
+    } catch {
+      // Never disclose client credentials or stored metadata in startup errors.
+      throw new Error('Unable to load MCP_OAUTH_CLIENT_STORE; check its issuer, permissions and format.');
+    }
+  }
+
+  /** Persist exactly the registration used in a successfully approved code exchange. */
+  remember(clientId: string): void {
+    if (!this.path || this.seeded.has(clientId)) return;
+    const client = this.clients.get(clientId);
+    if (!client) throw new Error('Registered client is unavailable.');
+    const next = new Map(this.durable);
+    next.delete(clientId);
+    next.set(clientId, client);
+    while (next.size > MAX_PERSISTED_CLIENTS) next.delete(next.keys().next().value!);
+    const contents = JSON.stringify({ version: 1, issuer: this.issuer, clients: [...next.values()] });
+    if (Buffer.byteLength(contents, 'utf8') > MAX_CLIENT_STORE_BYTES) throw new Error('OAuth client store size limit exceeded.');
+    const temp = this.path + '.' + randomBytes(12).toString('hex') + '.tmp';
+    try {
+      writeFileSync(temp, contents, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+      renameSync(temp, this.path);
+      this.durable = next;
+    } catch {
+      try { unlinkSync(temp); } catch { /* no temporary file to remove */ }
+      throw new Error('Unable to persist approved OAuth client registration.');
+    }
+  }
 
   async getClient(clientId: string): Promise<OAuthClientInformationFull | undefined> {
     const client = this.clients.get(clientId);
@@ -300,7 +361,7 @@ class InMemoryClientsStore implements OAuthRegisteredClientsStore {
     while (this.clients.size >= MAX_CLIENTS) {
       let victim: string | undefined;
       for (const key of this.clients.keys()) {
-        if (!this.pinned.has(key) && !this.seeded.has(key)) {
+        if (!this.pinned.has(key) && !this.seeded.has(key) && !this.durable.has(key)) {
           victim = key;
           break;
         }
@@ -323,7 +384,7 @@ class InMemoryClientsStore implements OAuthRegisteredClientsStore {
 }
 
 export class MailcowOAuthProvider implements OAuthServerProvider {
-  private readonly _clientsStore = new InMemoryClientsStore();
+  private readonly _clientsStore: InMemoryClientsStore;
   private readonly codes = new Map<string, StoredAuthCode>();
   private readonly accessTokens = new Map<string, StoredToken>();
   private readonly refreshTokens = new Map<string, StoredToken>();
@@ -359,6 +420,7 @@ export class MailcowOAuthProvider implements OAuthServerProvider {
       );
     }
     this.scopes = options.scopesSupported ?? [...SUPPORTED_SCOPES];
+    this._clientsStore = new InMemoryClientsStore(options.clientStorePath, options.issuerUrl.href);
   }
 
   get clientsStore(): OAuthRegisteredClientsStore {
@@ -516,6 +578,8 @@ export class MailcowOAuthProvider implements OAuthServerProvider {
       throw new InvalidTargetError('This server does not serve the requested resource');
     }
 
+    // Persist only after successful consent and token-exchange validation.
+    this._clientsStore.remember(client.client_id);
     // Single use. Delete before issuing so a replay cannot race.
     this.codes.delete(authorizationCode);
 
@@ -952,3 +1016,4 @@ function escapeHtml(s: string): string {
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string,
   );
 }
+

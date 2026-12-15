@@ -1233,6 +1233,7 @@ class MailcowMCPServer {
     const provider = new MailcowOAuthProvider({
       operatorPassword: oauthPassword,
       issuerUrl: parsedPublicUrl,
+      clientStorePath: process.env.MCP_OAUTH_CLIENT_STORE,
       onGrantRevoked: (grantId) => this.httpHost?.closeSessionsForGrant(grantId),
     });
 
@@ -1327,6 +1328,7 @@ if (require.main === module) {
 
 export { MailcowMCPServer };
 export default MailcowMCPServer;
+
 
 
 
