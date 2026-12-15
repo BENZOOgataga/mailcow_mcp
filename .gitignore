@@ -115,3 +115,6 @@ temp/
 .Trashes
 ehthumbs.db
 Thumbs.db
+# Mailbox credential files
+mailbox-access.json
+
