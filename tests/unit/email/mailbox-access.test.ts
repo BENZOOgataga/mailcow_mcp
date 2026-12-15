@@ -60,4 +60,50 @@ describe('scoped mailbox access', () => {
     expect(fetch).toHaveBeenCalledWith([4],{uid:true,envelope:true,flags:true,size:true},{uid:true});
     expect(release).toHaveBeenCalled();
   });
+
+  test('matches complete subject references locally while preserving other IMAP filters', async () => {
+    const getMailboxLock = jest.fn().mockResolvedValue({release:jest.fn()});
+    const search = jest.fn().mockResolvedValue([9,8,7]);
+    const fetch = jest.fn().mockReturnValue((async function*(){
+      yield {uid:9,flags:new Set(),size:10,envelope:{subject:'Invoice REF-2026-12 #013'}};
+      yield {uid:8,flags:new Set(),size:10,envelope:{subject:'Unrelated email'}};
+      yield {uid:7,flags:new Set(),size:10,envelope:{subject:'Re: Invoice REF-2026-12 #013'}};
+    })());
+    (ImapFlow as unknown as jest.Mock).mockImplementation(() => ({
+      connect:jest.fn(), logout:jest.fn(), close:jest.fn(), getMailboxLock,
+      mailbox:{readOnly:true,uidValidity:123n}, search,fetch,
+    }));
+    const result = await new MailboxAccess(config).list({
+      subject:'INVOICE REF-2026-12 #013', from:'client@example.com', to:'owner@example.com', limit:1,
+    },ctx);
+    expect(result.success).toBe(true);
+    expect(search).toHaveBeenCalledWith({from:'client@example.com',to:'owner@example.com'},{uid:true});
+    const content = result.result?.content[0];
+    expect(content?.type).toBe('text');
+    if(content?.type !== 'text') throw new Error('Expected text result');
+    const data = JSON.parse(content.text);
+    expect(data.total_matches).toBe(2);
+    expect(data.search_exhaustive).toBe(true);
+    expect(data.messages.map((m: {uid:number}) => m.uid)).toEqual([9]);
+  });
+
+  test('reports incomplete subject searches when the candidate cap is reached', async () => {
+    const getMailboxLock = jest.fn().mockResolvedValue({release:jest.fn()});
+    const search = jest.fn().mockResolvedValue(Array.from({length:1001},(_,i)=>i+1));
+    const fetch = jest.fn().mockImplementation(()=>(async function*(){yield {uid:1001,flags:new Set(),size:10,envelope:{subject:'Example'}};})());
+    (ImapFlow as unknown as jest.Mock).mockImplementation(() => ({
+      connect:jest.fn(), logout:jest.fn(), close:jest.fn(), getMailboxLock,
+      mailbox:{readOnly:true,uidValidity:123n}, search,fetch,
+    }));
+    const result = await new MailboxAccess(config).list({subject:'Not present'},ctx);
+    expect(result.success).toBe(true);
+    const content = result.result?.content[0];
+    if(content?.type !== 'text') throw new Error('Expected text result');
+    const data = JSON.parse(content.text);
+    expect(data.candidate_count).toBe(1001);
+    expect(data.candidates_scanned).toBe(1000);
+    expect(data.search_exhaustive).toBe(false);
+    expect(fetch).toHaveBeenCalledTimes(10);
+  });
 });
+
