@@ -27,6 +27,7 @@ import { Logger } from '../utils';
 import { ToolValidationError, ToolExecutionError, ToolPermissionError } from './errors';
 import { validateToolInput, validateToolSchema } from './validation';
 import { ToolPolicy } from './policy';
+import { PRIVATE_MAIL_TOOLS } from './email/mailbox-access';
 
 /**
  * Tool Registry Implementation
@@ -219,11 +220,13 @@ export class ToolRegistry implements IToolRegistry {
       throw new ToolExecutionError(toolName, new Error('Invalid tool context'));
     }
 
+    const privateMail = PRIVATE_MAIL_TOOLS.has(toolName);
+    const cacheAllowed = !privateMail;
     // Create execution record
     const execution: ToolExecution = {
       id: this.generateExecutionId(),
       toolName,
-      input: input as any,
+      input: privateMail ? {} : input as any,
       context,
       startTime: new Date(),
       status: 'running',
@@ -248,8 +251,8 @@ export class ToolRegistry implements IToolRegistry {
       }
 
       // Check cache
-      const cacheKey = this.generateCacheKey(toolName, input, context);
-      const cachedResult = this.cache.get(cacheKey);
+      const cacheKey = cacheAllowed ? this.generateCacheKey(toolName, input, context) : undefined;
+      const cachedResult = cacheKey ? this.cache.get(cacheKey) : undefined;
       if (cachedResult) {
         execution.status = 'completed';
         execution.endTime = new Date();
@@ -270,10 +273,10 @@ export class ToolRegistry implements IToolRegistry {
       execution.status = 'completed';
       execution.endTime = new Date();
       execution.duration = execution.endTime.getTime() - execution.startTime.getTime();
-      execution.result = result.result;
+      if (!privateMail) execution.result = result.result;
 
       // Cache result if successful
-      if (result.success && result.result) {
+      if (cacheKey && result.success && result.result) {
         this.cache.set(cacheKey, result.result);
       }
 
@@ -541,3 +544,4 @@ export class MapToolMonitoring implements ToolMonitoring {
     }
   }
 } 
+

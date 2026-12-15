@@ -43,3 +43,7 @@ docker-compose.*.yml
 npm-debug.log*
 .DS_Store
 Thumbs.db
+
+# Never include mailbox credential files in a build context.
+mailbox-access.json
+

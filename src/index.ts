@@ -39,6 +39,7 @@ import { JobsAPI } from './api/syncjobs/index.js';
 import { LogTools } from './tools/logs/index.js';
 import { LogsAPI } from './api/logs/index.js';
 import { EmailTools } from './tools/email/index.js';
+import { MailboxAccess, loadMailboxAccessConfig } from './tools/email/mailbox-access.js';
 // import { AliasTools } from './tools/aliases/index.js';
 
 /**
@@ -193,6 +194,7 @@ class MailcowMCPServer {
           name: tool.name,
           description: tool.description,
           inputSchema: tool.inputSchema,
+          annotations: tool.annotations,
         })),
       };
     });
@@ -1105,17 +1107,17 @@ class MailcowMCPServer {
       const logsAPI = new LogsAPI(this.apiClient);
 
       // Create and register email tools
-      const sendTool = new EmailTools.SendEmailTool(this.logger, queuesAPI, logsAPI);
+      const mailboxConfig = loadMailboxAccessConfig();
       const statusTool = new EmailTools.CheckEmailStatusTool(this.logger, queuesAPI, logsAPI);
       const templateTool = new EmailTools.GetEmailTemplatesTool(this.logger);
 
       // Register tools with the registry
-      this.toolRegistry.register({
-        name: sendTool.name,
-        description: sendTool.description,
-        inputSchema: sendTool.inputSchema,
-      });
-
+      for (const registration of new MailboxAccess(mailboxConfig).registrations()) {
+        // Do not advertise an unconfigured SMTP tool remotely.
+        if (!mailboxConfig && configManager.getConfig().transport?.mode === 'http' && registration.tool.name === 'send_email') continue;
+        this.toolRegistry.register(registration.tool);
+        this.toolRegistry.registerHandler(registration.tool.name, registration.handler);
+      }
       this.toolRegistry.register({
         name: statusTool.name,
         description: statusTool.description,
@@ -1129,10 +1131,6 @@ class MailcowMCPServer {
       });
 
       // Register tool handlers
-      this.toolRegistry.registerHandler(sendTool.name, async (input, context) => {
-        return await sendTool.execute(input, context);
-      });
-
       this.toolRegistry.registerHandler(statusTool.name, async (input, context) => {
         return await statusTool.execute(input, context);
       });
@@ -1142,7 +1140,7 @@ class MailcowMCPServer {
       });
 
       this.logger.info('Email tools registered successfully', {
-        tools: [sendTool.name, statusTool.name, templateTool.name]
+        tools: [statusTool.name, templateTool.name], mailboxConfigured: !!mailboxConfig
       });
 
     } catch (error) {
@@ -1329,3 +1327,6 @@ if (require.main === module) {
 
 export { MailcowMCPServer };
 export default MailcowMCPServer;
+
+
+
