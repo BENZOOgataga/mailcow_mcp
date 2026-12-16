@@ -86,7 +86,6 @@ export class MailboxAccess {
   private async withMailbox<T>(folder: string, fn: (client: ImapFlow, validity: string) => Promise<T>): Promise<T> {
     if (!this.config || !this.config.folders.includes(folder)) throw new Error('Mailbox folder is not allowed.');
     if (this.imapBusy) throw new Error('Another mailbox operation is in progress.');
-    this.imapBusy = true;
     const config = this.config;
     const client = new ImapFlow({
       host: config.imap.host, port: config.imap.port, secure: true,
@@ -94,7 +93,18 @@ export class MailboxAccess {
       auth: { user: config.username, pass: config.imap.password },
       logger: false, connectionTimeout: 10000, greetingTimeout: 10000, socketTimeout: 20000,
     });
-    try {
+    this.imapBusy = true;
+    let connectionFailed = false;
+    let rejectConnection!: (error: Error) => void;
+    const connectionFailure = new Promise<never>((_resolve, reject) => { rejectConnection = reject; });
+    // An EventEmitter error can arrive independently of any command promise.
+    // Listen before connect(), do not expose the underlying error or credentials,
+    // and keep the listener attached through logout/close.
+    client.on('error', () => {
+      connectionFailed = true;
+      rejectConnection(new Error('IMAP connection failed.'));
+    });
+    const operation = async () => {
       await client.connect();
       const lock = await client.getMailboxLock(folder, { readOnly: true });
       try {
@@ -103,9 +113,18 @@ export class MailboxAccess {
       } finally {
         lock.release();
       }
+    };
+    try {
+      return await Promise.race([operation(), connectionFailure]);
     } finally {
-      try { await client.logout(); } catch { client.close(); }
-      this.imapBusy = false;
+      try {
+        if (connectionFailed) client.close();
+        else await client.logout();
+      } catch {
+        try { client.close(); } catch { /* the connection is already closed */ }
+      } finally {
+        this.imapBusy = false;
+      }
     }
   }
 
@@ -263,6 +282,7 @@ export class MailboxAccess {
     }];
   }
 }
+
 
 
 

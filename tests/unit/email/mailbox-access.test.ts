@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import nodemailer from 'nodemailer';
 import { ImapFlow } from 'imapflow';
 import { MailboxAccess, MailboxAccessConfig } from '../../../src/tools/email/mailbox-access';
@@ -51,7 +52,7 @@ describe('scoped mailbox access', () => {
     const getMailboxLock = jest.fn().mockResolvedValue({release});
     const fetch = jest.fn().mockReturnValue((async function*(){yield {uid:4,flags:new Set(),size:10,envelope:{subject:'test'}};})());
     (ImapFlow as unknown as jest.Mock).mockImplementation(() => ({
-      connect:jest.fn(), logout:jest.fn(), close:jest.fn(), getMailboxLock,
+      on:jest.fn(), connect:jest.fn(), logout:jest.fn(), close:jest.fn(), getMailboxLock,
       mailbox:{readOnly:true,uidValidity:123n}, search:jest.fn().mockResolvedValue([4]),fetch,
     }));
     const result = await new MailboxAccess(config).list({},ctx);
@@ -70,7 +71,7 @@ describe('scoped mailbox access', () => {
       yield {uid:7,flags:new Set(),size:10,envelope:{subject:'Re: Invoice REF-2026-12 #013'}};
     })());
     (ImapFlow as unknown as jest.Mock).mockImplementation(() => ({
-      connect:jest.fn(), logout:jest.fn(), close:jest.fn(), getMailboxLock,
+      on:jest.fn(), connect:jest.fn(), logout:jest.fn(), close:jest.fn(), getMailboxLock,
       mailbox:{readOnly:true,uidValidity:123n}, search,fetch,
     }));
     const result = await new MailboxAccess(config).list({
@@ -92,7 +93,7 @@ describe('scoped mailbox access', () => {
     const search = jest.fn().mockResolvedValue(Array.from({length:1001},(_,i)=>i+1));
     const fetch = jest.fn().mockImplementation(()=>(async function*(){yield {uid:1001,flags:new Set(),size:10,envelope:{subject:'Example'}};})());
     (ImapFlow as unknown as jest.Mock).mockImplementation(() => ({
-      connect:jest.fn(), logout:jest.fn(), close:jest.fn(), getMailboxLock,
+      on:jest.fn(), connect:jest.fn(), logout:jest.fn(), close:jest.fn(), getMailboxLock,
       mailbox:{readOnly:true,uidValidity:123n}, search,fetch,
     }));
     const result = await new MailboxAccess(config).list({subject:'Not present'},ctx);
@@ -105,5 +106,30 @@ describe('scoped mailbox access', () => {
     expect(data.search_exhaustive).toBe(false);
     expect(fetch).toHaveBeenCalledTimes(10);
   });
+
+  test('asynchronous IMAP socket errors fail the tool without an uncaught exception', async () => {
+    const client = new EventEmitter();
+    const close = jest.fn();
+    const connect = jest.fn().mockImplementation(async () => {
+      expect(client.listenerCount('error')).toBe(1);
+    });
+    const search = jest.fn().mockImplementation(() => new Promise((_resolve, reject) => {
+      queueMicrotask(() => {
+        client.emit('error', new Error('Socket reset'));
+        reject(new Error('Command interrupted'));
+      });
+    }));
+    Object.assign(client, {
+      connect, close, logout:jest.fn(),
+      getMailboxLock:jest.fn().mockResolvedValue({release:jest.fn()}),
+      mailbox:{readOnly:true,uidValidity:123n}, search,
+    });
+    (ImapFlow as unknown as jest.Mock).mockReturnValue(client);
+    const result = await new MailboxAccess(config).list({},ctx);
+    expect(result.success).toBe(false);
+    expect(result.error?.message).toBe('Read-only IMAP search failed. Check server connectivity and mailbox access.');
+    expect(close).toHaveBeenCalled();
+  });
 });
+
 

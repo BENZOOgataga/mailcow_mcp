@@ -1,3 +1,6 @@
+import { mkdtempSync, existsSync, unlinkSync, rmdirSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 /**
  * OAuth provider: grants, revocation, scope and the consent blob.
  *
@@ -712,4 +715,47 @@ describe('MailcowOAuthProvider', () => {
       ).toThrow(/24 characters/);
     });
   });
+});
+
+describe('approved OAuth client persistence', () => {
+  function withStore<T>(fn: (file: string) => Promise<T>): Promise<T> {
+    const dir = mkdtempSync(join(tmpdir(), 'mailcow-oauth-test-'));
+    const file = join(dir, 'clients.json');
+    return fn(file).finally(() => {
+      if (existsSync(file)) unlinkSync(file);
+      rmdirSync(dir);
+    });
+  }
+
+  function persistentProvider(file: string) {
+    return new MailcowOAuthProvider({
+      operatorPassword: PASSWORD,
+      issuerUrl: new URL('https://mcp.example.com'),
+      clientStorePath: file,
+    });
+  }
+
+  it('persists approved client registrations while invalidating grants on restart', () => withStore(async file => {
+    const first = persistentProvider(file);
+    await first.clientsStore.registerClient!(CLIENT);
+    await first.clientsStore.registerClient!(OTHER_CLIENT);
+    expect(existsSync(file)).toBe(false);
+    const tokens = await issueGrant(first, ['mailcow:read'], CLIENT);
+    expect(existsSync(file)).toBe(true);
+    if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600);
+
+    const restarted = persistentProvider(file);
+    expect(await restarted.clientsStore.getClient(CLIENT.client_id)).toMatchObject(CLIENT);
+    expect(await restarted.clientsStore.getClient(OTHER_CLIENT.client_id)).toBeUndefined();
+    await expect(restarted.verifyAccessToken(tokens.access_token)).rejects.toThrow(InvalidTokenError);
+    await expect(restarted.exchangeRefreshToken(CLIENT, tokens.refresh_token!)).rejects.toThrow(InvalidGrantError);
+    const next = await issueGrant(restarted, ['mailcow:read'], CLIENT);
+    expect(next.access_token).not.toBe(tokens.access_token);
+    await expect(restarted.verifyAccessToken(next.access_token)).resolves.toBeDefined();
+  }));
+
+  it('fails closed for malformed saved registrations', () => withStore(async file => {
+    writeFileSync(file, '{"version":1,"issuer":"https://mcp.example.com/","clients":[{}]}', {mode:0o600});
+    expect(() => persistentProvider(file)).toThrow('Unable to load MCP_OAUTH_CLIENT_STORE');
+  }));
 });
