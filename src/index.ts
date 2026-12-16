@@ -1112,7 +1112,7 @@ class MailcowMCPServer {
       const templateTool = new EmailTools.GetEmailTemplatesTool(this.logger);
 
       // Register tools with the registry
-      for (const registration of new MailboxAccess(mailboxConfig).registrations()) {
+      for (const registration of new MailboxAccess(mailboxConfig, undefined, () => logsAPI.getPostfixLogs()).registrations()) {
         // Do not advertise an unconfigured SMTP tool remotely.
         if (!mailboxConfig && configManager.getConfig().transport?.mode === 'http' && registration.tool.name === 'send_email') continue;
         this.toolRegistry.register(registration.tool);
@@ -1328,6 +1328,7 @@ if (require.main === module) {
 
 export { MailcowMCPServer };
 export default MailcowMCPServer;
+
 
 
 

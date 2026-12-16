@@ -2,6 +2,20 @@ import { APIClient } from '../client';
 import { MailcowQueueItem, ListQueueParams, APIAction } from '../../types';
 import { buildQueueEndpoint } from '../endpoints';
 
+/** Fields actually available from Mailcow's postqueue JSON. */
+export interface QueueStatusItem {
+  sender?: string;
+  recipient?: string;
+  recipients?: string[];
+  subject?: string;
+  size?: number;
+  timestamp?: Date | string | number;
+  status?: string;
+  attempts?: number;
+  next_attempt?: Date;
+  error_message?: string;
+}
+
 export class QueuesAPI {
   constructor(private client: APIClient) {}
 
@@ -31,6 +45,27 @@ export class QueuesAPI {
       throw new Error(`Queue item not found: ${itemId}`);
     }
     return item;
+  }
+
+  async getQueueItemForStatus(itemId: string): Promise<QueueStatusItem | undefined> {
+    const items = await this.client.get<Array<MailcowQueueItem & {
+      queue_id?: string; queue_name?: string; arrival_time?: number;
+      message_size?: number; recipients?: string[];
+    }>>(buildQueueEndpoint(APIAction.GET));
+    const item = items.find(i => (i.queue_id ?? i.id) === itemId);
+    if (!item) return undefined;
+    return {
+      sender: item.sender,
+      recipient: item.recipient,
+      recipients: item.recipients,
+      subject: item.subject,
+      size: item.message_size ?? item.size,
+      timestamp: item.arrival_time ?? item.timestamp,
+      status: item.queue_name ?? item.status,
+      attempts: item.attempts,
+      next_attempt: item.next_attempt,
+      error_message: item.error_message,
+    };
   }
 
   async retryQueueItem(itemId: string): Promise<void> {

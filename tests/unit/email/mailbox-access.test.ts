@@ -1,3 +1,6 @@
+import { mkdtempSync, readdirSync, unlinkSync, rmdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import nodemailer from 'nodemailer';
 import { ImapFlow } from 'imapflow';
@@ -133,3 +136,167 @@ describe('scoped mailbox access', () => {
 });
 
 
+
+describe('commercial mailbox workflows',()=>{
+  beforeEach(()=>jest.resetAllMocks());
+  const extended={...config,folders:['INBOX','Sent','Drafts'],sentFolder:'Sent',draftFolder:'Drafts'};
+  const request={from:'owner@example.com',to:['client@example.com'],subject:'Commercial test',body:'Test only',idempotency_key:'commercial-001'};
+  function data(r:Awaited<ReturnType<MailboxAccess['send']>>) {
+    const c=r.result?.content[0];
+    if(!r.success||c?.type!=='text')throw new Error(r.error?.message??'Tool returned no result');
+    return JSON.parse(c.text);
+  }
+
+  test('repairs an uncertain APPEND without repeating SMTP or appending a duplicate',async()=>{
+    const dir=mkdtempSync(join(tmpdir(),'mailcow-archive-test-'));
+    try{
+      let mime=Buffer.alloc(0), id='', copied=false;
+      const smtp=jest.fn().mockImplementation(async()=>({accepted:['client@example.com'],rejected:[],messageId:id,response:'250 queued as A123'}));
+      const render=jest.fn().mockImplementation(async(options)=>{
+        id=options.messageId;mime=Buffer.from('Message-ID: '+id+'\r\n\r\nTest only\r\n');return {message:mime};
+      });
+      (nodemailer.createTransport as jest.Mock).mockImplementation(options=>({sendMail:options.streamTransport?render:smtp,close:jest.fn()}));
+      const append=jest.fn().mockImplementation(async()=>{copied=true;throw new Error('connection closed after APPEND');});
+      (ImapFlow as unknown as jest.Mock).mockImplementation(()=>({
+        on:jest.fn(),connect:jest.fn(),logout:jest.fn(),close:jest.fn(),
+        list:jest.fn().mockResolvedValue([{path:'Sent',specialUse:'\\Sent',flags:new Set(['\\Sent'])}]),
+        getMailboxLock:jest.fn().mockResolvedValue({release:jest.fn()}),
+        mailbox:{readOnly:true,uidValidity:77n},
+        search:jest.fn().mockImplementation(async()=>copied?[9]:[]),
+        fetch:jest.fn().mockImplementation(()=>(async function*(){if(copied)yield {uid:9,envelope:{messageId:id}};})()),
+        fetchOne:jest.fn().mockImplementation(async(_uid,fields)=>fields.source?{source:mime}:{uid:9,size:mime.length,envelope:{messageId:id}}),
+        append,
+      }));
+      const access=new MailboxAccess(extended,dir);
+      const sent=data(await access.send(request,ctx));
+      expect(sent.status).toBe('smtp_accepted');expect(sent.archive_status).toBe('unknown');
+      const duplicate=data(await new MailboxAccess(extended,dir).send(request,ctx));
+      expect(duplicate.idempotency_reused).toBe(true);expect(smtp).toHaveBeenCalledTimes(1);
+      const repaired=data(await access.repair({submission_id:sent.submission_id},ctx));
+      expect(repaired.sent_copy).toBe('saved');expect(repaired.sent_locator.uid).toBe(9);
+      expect(append).toHaveBeenCalledTimes(1);expect(smtp).toHaveBeenCalledTimes(1);
+      expect(data(await access.submissionStatus({idempotency_key:'commercial-001'},ctx)).delivery).toBe('unknown');
+    }finally{for(const f of readdirSync(dir))unlinkSync(join(dir,f));rmdirSync(dir);}
+  });
+
+  test('never retransmits an SMTP submission whose acceptance is ambiguous',async()=>{
+    const dir=mkdtempSync(join(tmpdir(),'mailcow-smtp-test-'));
+    try{
+      const smtp=jest.fn().mockRejectedValue(new Error('timeout'));
+      (nodemailer.createTransport as jest.Mock).mockImplementation(options=>({
+        sendMail: options.streamTransport?jest.fn().mockResolvedValue({message:Buffer.from('MIME')}):smtp,close:jest.fn(),
+      }));
+      const initial=data(await new MailboxAccess(config,dir).send(request,ctx));
+      expect(initial.status).toBe('smtp_unknown');
+      const second=data(await new MailboxAccess(config,dir).send(request,ctx));
+      expect(second.status).toBe('smtp_unknown');
+      expect(second.idempotency_reused).toBe(true);expect(smtp).toHaveBeenCalledTimes(1);
+      const conflict=await new MailboxAccess(config,dir).send({...request,body:'other'},ctx);
+      expect(conflict.success).toBe(false);expect(smtp).toHaveBeenCalledTimes(1);
+      const repaired=data(await new MailboxAccess(config,dir).repair({submission_id:initial.submission_id},ctx));
+      expect(repaired.status).toBe('smtp_unknown');expect(smtp).toHaveBeenCalledTimes(1);
+    }finally{for(const f of readdirSync(dir))unlinkSync(join(dir,f));rmdirSync(dir);}
+  });
+
+  test('creates a real draft via IMAP APPEND without calling SMTP transport',async()=>{
+    const raw=Buffer.from('draft MIME');
+    const append=jest.fn().mockResolvedValue({uid:6,uidValidity:42n});
+    (nodemailer.createTransport as jest.Mock).mockReturnValue({sendMail:jest.fn().mockResolvedValue({message:raw}),close:jest.fn()});
+    (ImapFlow as unknown as jest.Mock).mockReturnValue({on:jest.fn(),connect:jest.fn(),logout:jest.fn(),close:jest.fn(),append});
+    const {idempotency_key:_,...draft}=request;
+    const result=data(await new MailboxAccess(extended).draft(draft,ctx));
+    expect(result.status).toBe('draft_saved');expect(result.uid).toBe(6);
+    expect(append).toHaveBeenCalledWith('Drafts',raw,['\\Draft','\\Seen']);
+    expect(nodemailer.createTransport).toHaveBeenCalledTimes(1);
+    expect(nodemailer.createTransport).toHaveBeenCalledWith(expect.objectContaining({streamTransport:true}));
+  });
+
+  test('reply resolves the exact expected recipient and preserves RFC threading headers',async()=>{
+    const smtp=jest.fn().mockResolvedValue({accepted:['reply@example.com'],rejected:[],messageId:'<out@example.com>',response:'250 queued as A123'});
+    (nodemailer.createTransport as jest.Mock).mockReturnValue({sendMail:smtp,close:jest.fn()});
+    (ImapFlow as unknown as jest.Mock).mockReturnValue({
+      on:jest.fn(),connect:jest.fn(),logout:jest.fn(),close:jest.fn(),
+      getMailboxLock:jest.fn().mockResolvedValue({release:jest.fn()}),mailbox:{readOnly:true,uidValidity:42n},
+      fetchOne:jest.fn().mockResolvedValue({uid:7,envelope:{subject:'Quote',messageId:'<parent@example.com>',from:[{address:'origin@example.com'}],replyTo:[{address:'reply@example.com'}]},
+        headers:Buffer.from('References: <root@example.com>\r\n')}),
+    });
+    const access=new MailboxAccess(config);
+    const input={message_uid:7,uid_validity:'42',from:'owner@example.com',to:'reply@example.com',body:'Reply text'};
+    expect((await access.reply({...input,to:'wrong@example.com'},ctx)).success).toBe(false);
+    expect(smtp).not.toHaveBeenCalled();
+    expect((await access.reply(input,ctx)).success).toBe(true);
+    expect(smtp).toHaveBeenCalledWith(expect.objectContaining({subject:'Re: Quote',inReplyTo:'<parent@example.com>',
+      references:['<root@example.com>','<parent@example.com>'],to:['reply@example.com']}));
+  });
+
+  test('reads an attachment by its message locator without modifying flags',async()=>{
+    const source=Buffer.from('Content-Type: multipart/mixed; boundary="b"\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nTest\r\n--b\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename="quote.pdf"\r\nContent-Transfer-Encoding: base64\r\n\r\nJVBERi10ZXN0\r\n--b--\r\n');
+    const lock=jest.fn().mockResolvedValue({release:jest.fn()});
+    (ImapFlow as unknown as jest.Mock).mockReturnValue({on:jest.fn(),connect:jest.fn(),logout:jest.fn(),close:jest.fn(),
+      getMailboxLock:lock,mailbox:{readOnly:true,uidValidity:42n},
+      fetchOne:jest.fn().mockImplementation(async(_uid,fields)=>fields.source?{source}:{size:source.length}),
+    });
+    const result=data(await new MailboxAccess(config).attachment({uid:7,uid_validity:'42',attachment_index:1},ctx));
+    expect(result.filename).toBe('quote.pdf');expect(Buffer.from(result.content_base64,'base64').toString()).toBe('%PDF-test');
+    expect(lock).toHaveBeenCalledWith('INBOX',{readOnly:true});
+  });
+});
+
+test('reconciles an uncertain SMTP attempt only from exact queue evidence and never resends',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'mailcow-reconcile-test-'));
+ try{
+  const smtp=jest.fn().mockRejectedValue(new Error('timeout'));
+  (nodemailer.createTransport as jest.Mock).mockImplementation(options=>({
+    sendMail: options.streamTransport?jest.fn().mockResolvedValue({message:Buffer.from('MIME')}):smtp,close:jest.fn(),
+  }));
+  const req={from:'owner@example.com',to:['client@example.com'],subject:'Quote',body:'Example',idempotency_key:'reconcile-001'};
+  const initial=await new MailboxAccess(config,dir).send(req,ctx);
+  if(initial.result?.content[0]?.type!=='text')throw new Error('Expected submission result');
+  const state=JSON.parse(initial.result.content[0].text);
+  expect(state.status).toBe('smtp_unknown');
+  const time=Math.floor(Date.now()/1000);
+  const logs=jest.fn().mockResolvedValue([
+    {program:'postfix/cleanup',message:'ABCDE12345: message-id='+state.message_id,time},
+    {program:'postfix/qmgr',message:'ABCDE12345: from=<owner@example.com>, size=42, nrcpt=1 (queue active)',time},
+  ]);
+  const r=await new MailboxAccess(config,dir,logs).reconcile({submission_id:state.submission_id},ctx);
+  if(r.result?.content[0]?.type!=='text')throw new Error('Expected reconciliation result');
+  const after=JSON.parse(r.result.content[0].text);
+  expect(after.status).toBe('smtp_accepted');expect(after.acceptance_evidence).toBe('postfix_queue');
+  expect(after.queue_id).toBe('ABCDE12345');expect(after.delivery).toBe('unknown');
+  expect(smtp).toHaveBeenCalledTimes(1);
+ }finally{for(const f of readdirSync(dir))unlinkSync(join(dir,f));rmdirSync(dir);}
+});
+
+test('thread retrieval crosses Inbox and Sent and excludes unrelated matching subjects',async()=>{
+ const messages:Record<string,Array<{uid:number;envelope:Record<string,unknown>;headers:Buffer}>>={
+   INBOX:[
+     {uid:1,envelope:{subject:'Quote',messageId:'<root@example.com>',date:new Date('2026-12-15T08:00:00Z')},headers:Buffer.alloc(0)},
+     {uid:2,envelope:{subject:'Quote',messageId:'<unrelated@example.com>',date:new Date('2026-12-15T08:05:00Z')},headers:Buffer.alloc(0)},
+   ],
+   Sent:[{uid:8,envelope:{subject:'Re: Quote',messageId:'<reply@example.com>',inReplyTo:'<root@example.com>',date:new Date('2026-12-15T09:00:00Z')},headers:Buffer.from('References: <root@example.com>\r\n')}],
+ };
+ (ImapFlow as unknown as jest.Mock).mockImplementation(()=>{
+   let folder='INBOX';
+   const client={
+     on:jest.fn(),connect:jest.fn(),logout:jest.fn(),close:jest.fn(),
+     mailbox:{readOnly:true,uidValidity:100n},
+     getMailboxLock:jest.fn().mockImplementation(async f=>{folder=f;client.mailbox.uidValidity=f==='INBOX'?100n:200n;return {release:jest.fn()}}),
+     search:jest.fn().mockImplementation(async()=>messages[folder].map(m=>m.uid)),
+     fetchOne:jest.fn().mockImplementation(async uid=>messages[folder].find(m=>m.uid===Number(uid))),
+     fetch:jest.fn().mockImplementation(uids=>(async function*(){for(const m of messages[folder])if(uids.includes(m.uid))yield m;})()),
+   };
+   return client;
+ });
+ const access=new MailboxAccess({...config,folders:['INBOX','Sent']});
+ const r=await access.thread({folder:'INBOX',message_uid:1,uid_validity:'100',include_bodies:false},ctx);
+ expect(r.success).toBe(true);
+ const c=r.result?.content[0];
+ if(c?.type!=='text')throw new Error('Expected thread');
+ const d=JSON.parse(c.text);expect(d.total_messages).toBe(2);
+ expect(d.messages.map((m:{uid:number;folder:string})=>[m.folder,m.uid])).toEqual([['INBOX',1],['Sent',8]]);
+ const search=await access.threads({subject:'Quote'},ctx);
+ const sc=search.result?.content[0];
+ if(sc?.type!=='text')throw new Error('Expected thread search result');
+ expect(JSON.parse(sc.text).total_threads).toBe(2);
+});
