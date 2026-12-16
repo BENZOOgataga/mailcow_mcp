@@ -4,7 +4,7 @@
  */
 
 import { BaseTool, ToolUtils } from '../base';
-import { QueuesAPI } from '../../api/queues';
+import { QueuesAPI, QueueStatusItem } from '../../api/queues';
 import { LogsAPI } from '../../api/logs';
 import {
   ToolInput,
@@ -15,6 +15,7 @@ import {
 } from '../../types';
 import { Logger } from '../../utils';
 import { messageId } from './mail-workflows';
+import { hasCorrelatedMessageId } from './delivery-evidence';
 
 export class CheckEmailStatusTool extends BaseTool {
   readonly name = 'check_email_status';
@@ -82,18 +83,39 @@ export class CheckEmailStatusTool extends BaseTool {
         };
       }
 
+      const expected = input.message_id===undefined ? undefined : messageId(input.message_id);
+      if(input.message_id!==undefined && !expected) return {success:false,error:{code:MCPErrorCode.INVALID_PARAMS,message:'Invalid Message-ID.'}};
+      const prefix=queue_id+':';
+      const unknown=(note:string):ToolHandlerResult=>({success:true,result:ToolUtils.createJsonResult({
+        status:'unknown',queue_id,delivery_confirmed:false,note,
+      })});
+      let queueItem:QueueStatusItem|undefined;
       try {
-        // Try to get queue item details
-        const queueItem = await this.queuesAPI.getQueueItemDetails(queue_id);
-        
-        if (queueItem) {
+        queueItem = await this.queuesAPI.getQueueItemForStatus(queue_id);
+      } catch {
+        // Queue lookup failed; recent logs may still contain delivery evidence.
+      }
+      if (queueItem) {
+          if(expected){
+            try {
+              const rows=(await this.logsAPI.getPostfixLogs()).filter(row=>row.message.startsWith(prefix));
+              if(queueItem.timestamp===undefined||!hasCorrelatedMessageId(rows,expected,queueItem.timestamp)){
+                return unknown('The requested Message-ID could not be correlated with the current queue item.');
+              }
+            } catch {
+              return unknown('Recent Postfix logs are unavailable. The current queue item cannot be correlated.');
+            }
+          }
           // Email is still in queue
           const result = {
             status: 'queued',
             queue_id: queue_id,
+            correlation: expected?'message_id':'queue_id_only',
+            delivery_confirmed: false,
             queue_details: {
               sender: queueItem.sender,
               recipient: queueItem.recipient,
+              recipients: queueItem.recipients,
               subject: queueItem.subject,
               size_bytes: queueItem.size,
               status: queueItem.status,
@@ -109,19 +131,13 @@ export class CheckEmailStatusTool extends BaseTool {
             success: true,
             result: ToolUtils.createJsonResult(result),
           };
-        }
-      } catch (error) {
-        // Queue item not found, check logs for delivery status
       }
 
       // SMTP acceptance by the next hop is not proof of final inbox delivery.
-      const expected = input.message_id===undefined ? undefined : messageId(input.message_id);
-      if(input.message_id!==undefined && !expected) return {success:false,error:{code:MCPErrorCode.INVALID_PARAMS,message:'Invalid Message-ID.'}};
       try {
         const recent=await this.logsAPI.getPostfixLogs();
-        const prefix=queue_id+':';
         const rows=recent.filter(row=>row.message.startsWith(prefix));
-        const correlated=!!expected && rows.some(row=>messageId(/(?:^|\s)message-id=(<[^<>\s]+>)/i.exec(row.message)?.[1])===expected);
+        const correlated=!!expected && hasCorrelatedMessageId(rows,expected);
         if(expected && !correlated) return {success:true,result:ToolUtils.createJsonResult({
           status:'unknown',queue_id,delivery_confirmed:false,note:'The requested Message-ID could not be correlated in recent logs. No delivery conclusion is possible.',
         })};
@@ -160,10 +176,10 @@ export class CheckEmailStatusTool extends BaseTool {
     }
   }
 
-  private getDeliveryStatusMessage(status: string, attempts: number, errorMessage?: string): string {
+  private getDeliveryStatusMessage(status?: string, attempts?: number, errorMessage?: string): string {
     switch (status) {
       case 'active':
-        return attempts === 0 ? 
+        return !attempts ?
           'Email is being processed for delivery' : 
           `Email is being retried (attempt ${attempts + 1})`;
       case 'deferred':
@@ -171,7 +187,7 @@ export class CheckEmailStatusTool extends BaseTool {
       case 'hold':
         return 'Email is on hold and will not be delivered until released';
       default:
-        return `Email status: ${status}${attempts > 0 ? ` (${attempts} attempts)` : ''}`;
+        return `Email status: ${status ?? 'queued'}${attempts && attempts > 0 ? ` (${attempts} attempts)` : ''}`;
     }
   }
 }
@@ -327,7 +343,7 @@ Please investigate immediately if this is a critical alert.
 
 System Administrator`,
         html_body: `<div style="border: 2px solid #ff0000; padding: 20px; background-color: #fff5f5;">
-<h2 style="color: #d63031;">🚨 SYSTEM ALERT - {{severity}}</h2>
+<h2 style="color: #d63031;">?? SYSTEM ALERT - {{severity}}</h2>
 
 <p><strong>Alert Type:</strong> {{alert_type}}<br>
 <strong>Timestamp:</strong> {{timestamp}}</p>
@@ -359,7 +375,7 @@ During this time, some services may be temporarily unavailable. We apologize for
 Contact: {{contact_info}}
 
 Technical Team`,
-        html_body: `<h2>📋 Scheduled Maintenance Notice</h2>
+        html_body: `<h2>?? Scheduled Maintenance Notice</h2>
 
 <p><strong>Maintenance Window:</strong></p>
 <ul>
@@ -369,7 +385,7 @@ Technical Team`,
 </ul>
 
 <div style="background-color: #fff3cd; border: 1px solid #ffeaa7; padding: 15px; border-radius: 5px;">
-<p><strong>⚠️ Notice:</strong> During this time, some services may be temporarily unavailable. We apologize for any inconvenience.</p>
+<p><strong>?? Notice:</strong> During this time, some services may be temporarily unavailable. We apologize for any inconvenience.</p>
 </div>
 
 <p><strong>Contact:</strong> {{contact_info}}</p>
@@ -395,7 +411,7 @@ This link will expire in {{expiry_time}}.
 If you did not request this reset, please ignore this email.
 
 Security Team`,
-        html_body: `<h2>🔐 Password Reset Request</h2>
+        html_body: `<h2>?? Password Reset Request</h2>
 
 <p>Hello <strong>{{username}}</strong>,</p>
 
@@ -408,7 +424,7 @@ Security Team`,
 <p><small>This link will expire in {{expiry_time}}.</small></p>
 
 <div style="background-color: #fff3cd; border-left: 4px solid #ffc107; padding: 15px; margin: 20px 0;">
-<strong>⚠️ Security Notice:</strong> If you did not request this reset, please ignore this email.
+<strong>?? Security Notice:</strong> If you did not request this reset, please ignore this email.
 </div>
 
 <p>Security Team</p>`,
@@ -428,7 +444,7 @@ Your mailbox is currently using {{current_usage}} of your {{quota_limit}} quota 
 Please consider cleaning up old emails or contact your administrator to increase your quota limit.
 
 System Administrator`,
-        html_body: `<h2>📮 Mailbox Quota Warning</h2>
+        html_body: `<h2>?? Mailbox Quota Warning</h2>
 
 <p>Hello <strong>{{username}}</strong>,</p>
 
