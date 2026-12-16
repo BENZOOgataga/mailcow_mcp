@@ -129,7 +129,7 @@ export class CheckEmailStatusTool extends BaseTool {
         // Mailcow returns newest first. Only consume an exact status field
         // from a Postfix delivery process and retain the latest per recipient.
         for(const row of rows) {
-          if(!/^postfix\/(?:smtp|lmtp|local|virtual)(?:\[\d+\])?$/.test(row.program??'')) continue;
+          if(!/^(?:postfix\/(?:smtp|lmtp|local|virtual)|enforced-tls-smtp\/smtp)(?:\[\d+\])?$/.test(row.program??'')) continue;
           const rcpt=/(?:^|\s)to=<([^<>\r\n]+)>/.exec(row.message)?.[1];
           const status=/(?:^|,\s*)status=(sent|bounced|deferred)(?:\s|\(|$)/.exec(row.message)?.[1];
           const dsn=/(?:^|,\s*)dsn=(\d\.\d+\.\d+)/.exec(row.message)?.[1];
@@ -455,5 +455,6 @@ export const EmailTools = {
   CheckEmailStatusTool,
   GetEmailTemplatesTool,
 };
+
 
 
