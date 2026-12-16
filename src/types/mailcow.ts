@@ -653,14 +653,14 @@ export interface MailcowSyncJob {
   host: string;
   port: number;
   user: string;
-  password: string;
-  encryption: 'tls' | 'ssl' | 'plain';
-  maxage: number;
-  maxbytespersecond: number;
-  timeout: number;
+  password?: string;
+  encryption?: 'tls' | 'ssl' | 'plain';
+  maxage?: number;
+  maxbytespersecond?: number;
+  timeout?: number;
   active: boolean;
-  created: Date;
-  modified: Date;
+  created?: Date | string;
+  modified?: Date | string;
   attributes?: Record<string, unknown>;
 }
 

@@ -24,7 +24,7 @@ import {
 } from '../types';
 import { MCPErrorCode } from '../types';
 import { Logger } from '../utils';
-import { ToolValidationError, ToolExecutionError, ToolPermissionError } from './errors';
+import { ToolValidationError, ToolExecutionError, ToolPermissionError, ToolErrorBase, ToolNotFoundError, ToolRateLimitError } from './errors';
 import { validateToolInput, validateToolSchema } from './validation';
 import { ToolPolicy } from './policy';
 import { PRIVATE_MAIL_TOOLS } from './email/mailbox-access';
@@ -208,7 +208,7 @@ export class ToolRegistry implements IToolRegistry {
   ): Promise<ToolExecutionResult> {
     const tool = this.get(toolName);
     if (!tool) {
-      throw new ToolExecutionError(toolName, new Error(`Tool ${toolName} not found`));
+      throw new ToolNotFoundError(toolName);
     }
 
     const handler = this.getHandler(toolName);
@@ -235,7 +235,7 @@ export class ToolRegistry implements IToolRegistry {
     try {
       // Check rate limiting
       if (!this.checkRateLimit(toolName, context)) {
-        throw new ToolExecutionError(toolName, new Error('Rate limit exceeded'));
+        throw new ToolRateLimitError(toolName);
       }
 
       // Check permissions
@@ -293,7 +293,7 @@ export class ToolRegistry implements IToolRegistry {
       execution.status = 'failed';
       execution.endTime = new Date();
       execution.duration = execution.endTime.getTime() - execution.startTime.getTime();
-                execution.error = {
+      execution.error = error instanceof ToolErrorBase ? error.toToolError() : {
         code: MCPErrorCode.TOOL_EXECUTION_ERROR,
         message: error instanceof Error ? error.message : 'Unknown error',
         details: error instanceof Error ? error.stack : undefined,

@@ -10,6 +10,7 @@ export const API_ENDPOINTS = {
   // Domain endpoints
   DOMAINS: {
     LIST: '/api/v1/get/domain/all',
+    GET: '/api/v1/get/domain',
     CREATE: '/api/v1/add/domain',
     UPDATE: '/api/v1/edit/domain',
     DELETE: '/api/v1/delete/domain',
@@ -117,11 +118,11 @@ export const API_ENDPOINTS = {
 
   // Jobs endpoints (sync jobs)
   SYNCJOBS: {
-    LIST: '/api/v1/get/syncjob',
+    LIST: '/api/v1/get/syncjobs/all/no_log',
     CREATE: '/api/v1/add/syncjob',
     UPDATE: '/api/v1/edit/syncjob',
     DELETE: '/api/v1/delete/syncjob',
-    GET: '/api/v1/get/syncjob',
+    GET: '/api/v1/get/syncjobs/all/no_log',
   },
 
   // Queue endpoints (mail queue)
@@ -140,6 +141,8 @@ export function buildDomainEndpoint(action: APIAction): string {
   switch (action) {
     case APIAction.LIST:
       return API_ENDPOINTS.DOMAINS.LIST;
+    case APIAction.GET:
+      return API_ENDPOINTS.DOMAINS.GET;
     case APIAction.CREATE:
       return API_ENDPOINTS.DOMAINS.CREATE;
     case APIAction.UPDATE:

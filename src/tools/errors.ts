@@ -5,9 +5,23 @@
 
 import { 
   ToolError, 
+  MCPErrorCode,
   ToolValidationError as ToolValidationErrorType,
   ToolContext
 } from '../types';
+
+/** A tool failure remains an MCP result, with its category available to callers. */
+export function toolErrorResult(error: ToolError) {
+  const category = MCPErrorCode[error.code] ?? 'TOOL_EXECUTION_ERROR';
+  const details = error.details as { source?: string; upstream_status?: number } | undefined;
+  const safeDetails = details?.source === 'mailcow_api' ?
+    { source: 'mailcow_api', upstream_status: details.upstream_status } : {};
+  return {
+    content: [{ type: 'text' as const, text: `${category}: ${error.message}` }],
+    structuredContent: { error: { code: error.code, category, message: error.message, ...safeDetails } },
+    isError: true,
+  };
+}
 
 /**
  * Base class for all tool-related errors

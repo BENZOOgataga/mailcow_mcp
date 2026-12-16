@@ -50,13 +50,7 @@ export class CheckEmailStatusTool extends BaseTool {
 
       // Validate permissions
       if (!this.validatePermissions(context, ['email:read', 'queues:read', 'read'])) {
-        return {
-          success: false,
-          error: {
-            code: MCPErrorCode.AUTHORIZATION_ERROR,
-            message: 'Permission denied: requires email:read permission',
-          },
-        };
+        return this.permissionDenied(context, ['email:read', 'queues:read', 'read']);
       }
 
       // Validate input
@@ -230,13 +224,7 @@ export class GetEmailTemplatesTool extends BaseTool {
 
       // Validate permissions
       if (!this.validatePermissions(context, ['email:read', 'templates:read', 'read'])) {
-        return {
-          success: false,
-          error: {
-            code: MCPErrorCode.AUTHORIZATION_ERROR,
-            message: 'Permission denied: requires email:read permission',
-          },
-        };
+        return this.permissionDenied(context, ['email:read', 'templates:read', 'read']);
       }
 
       const {
