@@ -4,6 +4,7 @@
  */
 
 import { BaseTool, ToolUtils } from '../base';
+import { DOMAIN_PATTERN } from '../patterns';
 import { DKIMAPI } from '../../api/dkim';
 import {
   ToolInput,
@@ -28,7 +29,7 @@ export class ListDKIMKeysTool extends BaseTool {
       domain: {
         type: 'string' as const,
         description: 'Filter by specific domain',
-        pattern: '^[a-zA-Z0-9][a-zA-Z0-9\\\\\\\\-]{0,61}[a-zA-Z0-9](?:\\\\\\\\.[a-zA-Z0-9][a-zA-Z0-9\\\\\\\\-]{0,61}[a-zA-Z0-9])*$',
+        pattern: DOMAIN_PATTERN,
       },
       active_only: {
         type: 'boolean' as const,
@@ -85,13 +86,7 @@ export class ListDKIMKeysTool extends BaseTool {
 
       // Validate permissions
       if (!this.validatePermissions(context, ['dkim:read', 'domains:read', 'read'])) {
-        return {
-          success: false,
-          error: {
-            code: MCPErrorCode.AUTHORIZATION_ERROR,
-            message: 'Permission denied: requires dkim:read permission',
-          },
-        };
+        return this.permissionDenied(context, ['dkim:read', 'domains:read', 'read']);
       }
 
       // Validate input
@@ -189,7 +184,7 @@ export class GetDKIMKeyTool extends BaseTool {
       domain: {
         type: 'string' as const,
         description: 'Domain of the DKIM key',
-        pattern: '^[a-zA-Z0-9][a-zA-Z0-9\\\\\\\\-]{0,61}[a-zA-Z0-9](?:\\\\\\\\.[a-zA-Z0-9][a-zA-Z0-9\\\\\\\\-]{0,61}[a-zA-Z0-9])*$',
+        pattern: DOMAIN_PATTERN,
       },
       selector: {
         type: 'string' as const,
@@ -217,13 +212,7 @@ export class GetDKIMKeyTool extends BaseTool {
 
       // Validate permissions
       if (!this.validatePermissions(context, ['dkim:read', 'domains:read', 'read'])) {
-        return {
-          success: false,
-          error: {
-            code: MCPErrorCode.AUTHORIZATION_ERROR,
-            message: 'Permission denied: requires dkim:read permission',
-          },
-        };
+        return this.permissionDenied(context, ['dkim:read', 'domains:read', 'read']);
       }
 
       // Validate input
@@ -306,7 +295,7 @@ export class CreateDKIMKeyTool extends BaseTool {
       domain: {
         type: 'string' as const,
         description: 'Domain for the DKIM key',
-        pattern: '^[a-zA-Z0-9][a-zA-Z0-9\\\\\\\\-]{0,61}[a-zA-Z0-9](?:\\\\\\\\.[a-zA-Z0-9][a-zA-Z0-9\\\\\\\\-]{0,61}[a-zA-Z0-9])*$',
+        pattern: DOMAIN_PATTERN,
       },
       selector: {
         type: 'string' as const,
@@ -439,7 +428,7 @@ export class UpdateDKIMKeyTool extends BaseTool {
       domain: {
         type: 'string' as const,
         description: 'Domain of the DKIM key to update',
-        pattern: '^[a-zA-Z0-9][a-zA-Z0-9\\\\\\\\-]{0,61}[a-zA-Z0-9](?:\\\\\\\\.[a-zA-Z0-9][a-zA-Z0-9\\\\\\\\-]{0,61}[a-zA-Z0-9])*$',
+        pattern: DOMAIN_PATTERN,
       },
       selector: {
         type: 'string' as const,
@@ -592,7 +581,7 @@ export class DeleteDKIMKeyTool extends BaseTool {
       domain: {
         type: 'string' as const,
         description: 'Domain of the DKIM key to delete',
-        pattern: '^[a-zA-Z0-9][a-zA-Z0-9\\\\\\\\-]{0,61}[a-zA-Z0-9](?:\\\\\\\\.[a-zA-Z0-9][a-zA-Z0-9\\\\\\\\-]{0,61}[a-zA-Z0-9])*$',
+        pattern: DOMAIN_PATTERN,
       },
       selector: {
         type: 'string' as const,

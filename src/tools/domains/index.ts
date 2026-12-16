@@ -4,6 +4,7 @@
  */
 
 import { BaseTool, ToolUtils } from '../base';
+import { DOMAIN_PATTERN } from '../patterns';
 import { DomainAPI } from '../../api/domains';
 import {
   ToolInput,
@@ -163,8 +164,7 @@ export class GetDomainTool extends BaseTool {
       domain: {
         type: 'string' as const,
         description: 'Domain name to retrieve details for',
-        pattern:
-          '^[a-zA-Z0-9][a-zA-Z0-9\\-]{0,61}[a-zA-Z0-9](?:\\.[a-zA-Z0-9][a-zA-Z0-9\\-]{0,61}[a-zA-Z0-9])*$',
+        pattern: DOMAIN_PATTERN,
       },
     },
     required: ['domain'],
@@ -271,8 +271,7 @@ export class CreateDomainTool extends BaseTool {
       domain: {
         type: 'string' as const,
         description: 'Domain name to create',
-        pattern:
-          '^[a-zA-Z0-9][a-zA-Z0-9\\-]{0,61}[a-zA-Z0-9](?:\\.[a-zA-Z0-9][a-zA-Z0-9\\-]{0,61}[a-zA-Z0-9])*$',
+        pattern: DOMAIN_PATTERN,
       },
       description: {
         type: 'string' as const,
@@ -428,8 +427,7 @@ export class UpdateDomainTool extends BaseTool {
       domain: {
         type: 'string' as const,
         description: 'Domain name to update',
-        pattern:
-          '^[a-zA-Z0-9][a-zA-Z0-9\\-]{0,61}[a-zA-Z0-9](?:\\.[a-zA-Z0-9][a-zA-Z0-9\\-]{0,61}[a-zA-Z0-9])*$',
+        pattern: DOMAIN_PATTERN,
       },
       description: {
         type: 'string' as const,
@@ -617,8 +615,7 @@ export class DeleteDomainTool extends BaseTool {
       domain: {
         type: 'string' as const,
         description: 'Domain name to delete',
-        pattern:
-          '^[a-zA-Z0-9][a-zA-Z0-9\\-]{0,61}[a-zA-Z0-9](?:\\.[a-zA-Z0-9][a-zA-Z0-9\\-]{0,61}[a-zA-Z0-9])*$',
+        pattern: DOMAIN_PATTERN,
       },
       confirm: {
         type: 'boolean' as const,

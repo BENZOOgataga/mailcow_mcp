@@ -1,4 +1,4 @@
-import { APIClient } from '../client';
+import { APIClient, APIRequestError } from '../client';
 import {
   MailcowDomain,
   ListDomainsParams,
@@ -51,13 +51,15 @@ export class DomainAPI {
   }
 
   async getDomainDetails(domainId: string): Promise<MailcowDomain> {
-    const domains = await this.client.get<MailcowDomain[]>(
-      buildDomainEndpoint(APIAction.GET)
+    const response = await this.client.get<MailcowDomain | MailcowDomain[]>(
+      `${buildDomainEndpoint(APIAction.GET)}/${encodeURIComponent(domainId.toLowerCase())}`
     );
-    const domain = domains.find((d) => d.domain === domainId);
+    const domain = (Array.isArray(response) ? response : [response]).find(
+      d => (d?.domain_name ?? d?.domain)?.toLowerCase() === domainId.toLowerCase()
+    );
     if (!domain) {
-      throw new Error(`Domain not found: ${domainId}`);
+      throw new APIRequestError(`Domain not found: ${domainId}`, 404, 'resource');
     }
-    return domain;
+    return { ...domain, domain_name: domain.domain_name ?? domain.domain! };
   }
 } 

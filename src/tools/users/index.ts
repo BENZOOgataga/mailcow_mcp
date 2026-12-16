@@ -4,6 +4,7 @@
  */
 
 import { BaseTool, ToolUtils } from '../base';
+import { DOMAIN_PATTERN, EMAIL_PATTERN } from '../patterns';
 import { UsersAPI } from '../../api/users';
 import {
   ToolInput,
@@ -28,7 +29,7 @@ export class ListUsersTool extends BaseTool {
       domain: {
         type: 'string' as const,
         description: 'Filter by specific domain',
-        pattern: '^[a-zA-Z0-9][a-zA-Z0-9\\\\\\\\-]{0,61}[a-zA-Z0-9](?:\\\\\\\\.[a-zA-Z0-9][a-zA-Z0-9\\\\\\\\-]{0,61}[a-zA-Z0-9])*$',
+        pattern: DOMAIN_PATTERN,
       },
       active_only: {
         type: 'boolean' as const,
@@ -37,7 +38,7 @@ export class ListUsersTool extends BaseTool {
       username: {
         type: 'string' as const,
         description: 'Filter by username (partial match)',
-        pattern: '^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\\\.[a-zA-Z]{2,}$',
+        pattern: EMAIL_PATTERN,
       },
       created_after: {
         type: 'string' as const,
@@ -79,13 +80,7 @@ export class ListUsersTool extends BaseTool {
 
       // Validate permissions
       if (!this.validatePermissions(context, ['users:read', 'mailboxes:read', 'read'])) {
-        return {
-          success: false,
-          error: {
-            code: MCPErrorCode.AUTHORIZATION_ERROR,
-            message: 'Permission denied: requires users:read permission',
-          },
-        };
+        return this.permissionDenied(context, ['users:read', 'mailboxes:read', 'read']);
       }
 
       // Validate input
@@ -179,7 +174,7 @@ export class GetUserTool extends BaseTool {
       username: {
         type: 'string' as const,
         description: 'Full username (email address) of the user to retrieve',
-        pattern: '^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\\\.[a-zA-Z]{2,}$',
+        pattern: EMAIL_PATTERN,
       },
     },
     required: ['username'],
@@ -201,13 +196,7 @@ export class GetUserTool extends BaseTool {
 
       // Validate permissions
       if (!this.validatePermissions(context, ['users:read', 'mailboxes:read', 'read'])) {
-        return {
-          success: false,
-          error: {
-            code: MCPErrorCode.AUTHORIZATION_ERROR,
-            message: 'Permission denied: requires users:read permission',
-          },
-        };
+        return this.permissionDenied(context, ['users:read', 'mailboxes:read', 'read']);
       }
 
       // Validate input
@@ -303,7 +292,7 @@ export class CreateUserTool extends BaseTool {
       domain: {
         type: 'string' as const,
         description: 'Domain for the user',
-        pattern: '^[a-zA-Z0-9][a-zA-Z0-9\\\\\\\\-]{0,61}[a-zA-Z0-9](?:\\\\\\\\.[a-zA-Z0-9][a-zA-Z0-9\\\\\\\\-]{0,61}[a-zA-Z0-9])*$',
+        pattern: DOMAIN_PATTERN,
       },
       password: {
         type: 'string' as const,
@@ -438,7 +427,7 @@ export class UpdateUserTool extends BaseTool {
       username: {
         type: 'string' as const,
         description: 'Full username (email address) of the user to update',
-        pattern: '^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\\\.[a-zA-Z]{2,}$',
+        pattern: EMAIL_PATTERN,
       },
       quota: {
         type: 'number' as const,
@@ -586,7 +575,7 @@ export class DeleteUserTool extends BaseTool {
       username: {
         type: 'string' as const,
         description: 'Full username (email address) of the user to delete',
-        pattern: '^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\\\.[a-zA-Z]{2,}$',
+        pattern: EMAIL_PATTERN,
       },
       confirm: {
         type: 'boolean' as const,

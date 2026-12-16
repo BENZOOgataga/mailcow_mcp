@@ -4,6 +4,7 @@
  */
 
 import { BaseTool, ToolUtils } from '../base';
+import { EMAIL_PATTERN } from '../patterns';
 import { QueuesAPI } from '../../api/queues';
 import {
   ToolInput,
@@ -26,12 +27,12 @@ export class ListQueueItemsTool extends BaseTool {
       sender: {
         type: 'string' as const,
         description: 'Filter by sender email address',
-        pattern: '^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$',
+        pattern: EMAIL_PATTERN,
       },
       recipient: {
         type: 'string' as const,
         description: 'Filter by recipient email address',
-        pattern: '^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$',
+        pattern: EMAIL_PATTERN,
       },
       status: {
         type: 'string' as const,
@@ -78,13 +79,7 @@ export class ListQueueItemsTool extends BaseTool {
 
       // Validate permissions
       if (!this.validatePermissions(context, ['queues:read', 'system:read', 'read'])) {
-        return {
-          success: false,
-          error: {
-            code: MCPErrorCode.AUTHORIZATION_ERROR,
-            message: 'Permission denied: requires queues:read permission',
-          },
-        };
+        return this.permissionDenied(context, ['queues:read', 'system:read', 'read']);
       }
 
       // Validate input
@@ -201,13 +196,7 @@ export class GetQueueItemTool extends BaseTool {
 
       // Validate permissions
       if (!this.validatePermissions(context, ['queues:read', 'system:read', 'read'])) {
-        return {
-          success: false,
-          error: {
-            code: MCPErrorCode.AUTHORIZATION_ERROR,
-            message: 'Permission denied: requires queues:read permission',
-          },
-        };
+        return this.permissionDenied(context, ['queues:read', 'system:read', 'read']);
       }
 
       // Validate input

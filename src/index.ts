@@ -21,6 +21,8 @@ import { configManager } from './config/index.js';
 import { AuthManager } from './auth/index.js';
 import { APIClient } from './api/client.js';
 import { ToolRegistry } from './tools/registry.js';
+import { ToolErrorBase, toolErrorResult } from './tools/errors.js';
+import { MCPErrorCode } from './types/mcp.js';
 import { Logger, ConsoleLogDestination } from './utils/logger.js';
 
 // Import tool implementations (when they exist)
@@ -227,13 +229,10 @@ class MailcowMCPServer {
             granted: authInfo.scopes,
             clientId: authInfo.clientId,
           });
-          return {
-            content: [{
-              type: 'text',
-              text: `insufficient_scope: ${toolName} requires the ${required} scope.`,
-            }],
-            isError: true,
-          };
+          return toolErrorResult({
+            code: MCPErrorCode.AUTHORIZATION_ERROR,
+            message: `insufficient_scope: ${toolName} requires the ${required} scope.`,
+          });
         }
       }
 
@@ -255,25 +254,18 @@ class MailcowMCPServer {
             tool: toolName, 
             error: result.error?.message 
           });
-          return {
-            content: [{
-              type: 'text',
-              text: result.error?.message || 'Tool execution failed',
-            }],
-            isError: true,
-          };
+          return toolErrorResult(result.error ?? {
+            code: MCPErrorCode.TOOL_EXECUTION_ERROR, message: 'Tool execution failed',
+          });
         }
       } catch (error) {
         const errorMessage = error instanceof Error ? error.message : 'Unknown error';
         this.logger.error(`Tool execution error: ${toolName}`, error as Error, { tool: toolName });
         
-        return {
-          content: [{
-            type: 'text',
-            text: `Error executing tool ${toolName}: ${errorMessage}`,
-          }],
-          isError: true,
-        };
+        return toolErrorResult(error instanceof ToolErrorBase ? error.toToolError() : {
+          code: MCPErrorCode.TOOL_EXECUTION_ERROR,
+          message: `Error executing tool ${toolName}: ${errorMessage}`,
+        });
       }
     });
 

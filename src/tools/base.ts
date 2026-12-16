@@ -20,6 +20,7 @@ import {
 } from '../types';
 import { MCPErrorCode } from '../types';
 import { Logger } from '../utils';
+import { APIRequestError } from '../api/client';
 // Error classes are used in error handling methods
 import { validateToolInput, validateToolSchema } from './validation';
 
@@ -110,6 +111,14 @@ export abstract class BaseTool implements Tool {
     );
   }
 
+  protected permissionDenied(context: ToolContext, required: string[]): ToolHandlerResult {
+    const missing = isToolContext(context) ? required.filter(p => !context.permissions.includes(p)) : required;
+    return { success: false, error: {
+      code: MCPErrorCode.AUTHORIZATION_ERROR,
+      message: `Permission denied: missing permissions: ${(missing.length ? missing : required).join(', ')}`,
+    } };
+  }
+
   /**
    * Create a successful tool result
    */
@@ -148,6 +157,16 @@ export abstract class BaseTool implements Tool {
       requestId: context.requestId,
     });
 
+    if (error instanceof APIRequestError) {
+      const code = error.kind === 'resource' ? MCPErrorCode.RESOURCE_NOT_FOUND :
+        error.kind === 'network' ? MCPErrorCode.UPSTREAM_UNAVAILABLE :
+        error.status === 401 ? MCPErrorCode.AUTHENTICATION_ERROR :
+        error.status === 403 ? MCPErrorCode.AUTHORIZATION_ERROR :
+        error.status === 429 ? MCPErrorCode.RATE_LIMIT_ERROR : MCPErrorCode.UPSTREAM_API_ERROR;
+      return { success: false, error: {
+        code, message: error.message, details: { source: 'mailcow_api', upstream_status: error.status },
+      } };
+    }
     return {
       success: false,
       error: {

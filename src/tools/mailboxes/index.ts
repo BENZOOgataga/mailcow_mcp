@@ -4,6 +4,7 @@
  */
 
 import { BaseTool, ToolUtils } from '../base';
+import { DOMAIN_PATTERN, EMAIL_PATTERN } from '../patterns';
 import { MailboxAPI } from '../../api/mailboxes';
 import {
   ToolInput,
@@ -29,7 +30,7 @@ export class ListMailboxesTool extends BaseTool {
       domain: {
         type: 'string' as const,
         description: 'Filter by specific domain',
-        pattern: '^[a-zA-Z0-9][a-zA-Z0-9\\\\-]{0,61}[a-zA-Z0-9](?:\\\\.[a-zA-Z0-9][a-zA-Z0-9\\\\-]{0,61}[a-zA-Z0-9])*$',
+        pattern: DOMAIN_PATTERN,
       },
       active_only: {
         type: 'boolean' as const,
@@ -179,7 +180,7 @@ export class GetMailboxTool extends BaseTool {
       username: {
         type: 'string' as const,
         description: 'Full username (email address) of the mailbox to retrieve',
-        pattern: '^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$',
+        pattern: EMAIL_PATTERN,
       },
     },
     required: ['username'],
@@ -287,7 +288,7 @@ export class CreateMailboxTool extends BaseTool {
       domain: {
         type: 'string' as const,
         description: 'Domain for the mailbox',
-        pattern: '^[a-zA-Z0-9][a-zA-Z0-9\\\\-]{0,61}[a-zA-Z0-9](?:\\\\.[a-zA-Z0-9][a-zA-Z0-9\\\\-]{0,61}[a-zA-Z0-9])*$',
+        pattern: DOMAIN_PATTERN,
       },
       password: {
         type: 'string' as const,
@@ -421,7 +422,7 @@ export class UpdateMailboxTool extends BaseTool {
       username: {
         type: 'string' as const,
         description: 'Full username (email address) of the mailbox to update',
-        pattern: '^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$',
+        pattern: EMAIL_PATTERN,
       },
       quota: {
         type: 'number' as const,
@@ -570,7 +571,7 @@ export class DeleteMailboxTool extends BaseTool {
       username: {
         type: 'string' as const,
         description: 'Full username (email address) of the mailbox to delete',
-        pattern: '^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$',
+        pattern: EMAIL_PATTERN,
       },
       confirm: {
         type: 'boolean' as const,

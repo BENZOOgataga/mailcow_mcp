@@ -74,13 +74,7 @@ export class GetLogsTool extends BaseTool {
 
       // Validate permissions
       if (!this.validatePermissions(context, ['logs:read', 'system:read', 'read'])) {
-        return {
-          success: false,
-          error: {
-            code: MCPErrorCode.AUTHORIZATION_ERROR,
-            message: 'Permission denied: requires logs:read permission',
-          },
-        };
+        return this.permissionDenied(context, ['logs:read', 'system:read', 'read']);
       }
 
       // Validate input
@@ -214,13 +208,7 @@ export class GetErrorLogsTool extends BaseTool {
 
       // Validate permissions
       if (!this.validatePermissions(context, ['logs:read', 'system:read', 'read'])) {
-        return {
-          success: false,
-          error: {
-            code: MCPErrorCode.AUTHORIZATION_ERROR,
-            message: 'Permission denied: requires logs:read permission',
-          },
-        };
+        return this.permissionDenied(context, ['logs:read', 'system:read', 'read']);
       }
 
       // Validate input
@@ -363,13 +351,7 @@ export class GetPerformanceLogsTool extends BaseTool {
 
       // Validate permissions
       if (!this.validatePermissions(context, ['logs:read', 'system:read', 'read'])) {
-        return {
-          success: false,
-          error: {
-            code: MCPErrorCode.AUTHORIZATION_ERROR,
-            message: 'Permission denied: requires logs:read permission',
-          },
-        };
+        return this.permissionDenied(context, ['logs:read', 'system:read', 'read']);
       }
 
       // Validate input
@@ -484,13 +466,7 @@ export class GetAccessLogsTool extends BaseTool {
 
       // Validate permissions
       if (!this.validatePermissions(context, ['logs:read', 'system:read', 'read'])) {
-        return {
-          success: false,
-          error: {
-            code: MCPErrorCode.AUTHORIZATION_ERROR,
-            message: 'Permission denied: requires logs:read permission',
-          },
-        };
+        return this.permissionDenied(context, ['logs:read', 'system:read', 'read']);
       }
 
       // Validate input

@@ -4,6 +4,7 @@
  */
 
 import { BaseTool, ToolUtils } from '../base';
+import { EMAIL_PATTERN } from '../patterns';
 import { JobsAPI } from '../../api/syncjobs';
 import {
   ToolInput,
@@ -28,7 +29,7 @@ export class ListSyncJobsTool extends BaseTool {
       username: {
         type: 'string' as const,
         description: 'Filter by mailbox username',
-        pattern: '^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$',
+        pattern: EMAIL_PATTERN,
       },
       host: {
         type: 'string' as const,
@@ -117,6 +118,9 @@ export class ListSyncJobsTool extends BaseTool {
 
       // Apply client-side filtering if needed
       let filteredJobs = syncJobs;
+      if (typeof username === 'string') filteredJobs = filteredJobs.filter(job => job.username.toLowerCase() === username.toLowerCase());
+      if (typeof host === 'string') filteredJobs = filteredJobs.filter(job => job.host.toLowerCase() === host.toLowerCase());
+      if (typeof encryption === 'string') filteredJobs = filteredJobs.filter(job => job.encryption === encryption);
       if (active_only) {
         filteredJobs = filteredJobs.filter(job => job.active);
       }
@@ -136,7 +140,8 @@ export class ListSyncJobsTool extends BaseTool {
         inactive_jobs: syncJobs.filter(j => !j.active).length,
         encryption_breakdown: encryptionCounts,
         filters_applied: params,
-        sync_jobs: filteredJobs.map(job => ({
+        sync_jobs: filteredJobs.slice(typeof offset === 'number' ? offset : 0,
+          (typeof offset === 'number' ? offset : 0) + (typeof limit === 'number' ? limit : 100)).map(job => ({
           id: job.id,
           username: job.username,
           host: job.host,
@@ -266,7 +271,7 @@ export class GetSyncJobTool extends BaseTool {
           last_modified: syncJob.modified,
         },
         security: {
-          connection_secure: syncJob.encryption !== 'plain',
+          connection_secure: syncJob.encryption === undefined ? undefined : syncJob.encryption !== 'plain',
           encryption_type: syncJob.encryption,
         },
         sync_job_id: syncJob.id,
@@ -294,7 +299,7 @@ export class CreateSyncJobTool extends BaseTool {
       username: {
         type: 'string' as const,
         description: 'Target mailbox username (email address)',
-        pattern: '^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$',
+        pattern: EMAIL_PATTERN,
       },
       host: {
         type: 'string' as const,
