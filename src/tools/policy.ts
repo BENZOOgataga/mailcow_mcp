@@ -103,7 +103,7 @@ export const CREDENTIAL_TOOLS: readonly string[] = [
  * from DESTRUCTIVE because the remedy differs: destruction is about data loss,
  * this is about reputation and abuse.
  */
-export const OUTBOUND_TOOLS: readonly string[] = ['send_email'] as const;
+export const OUTBOUND_TOOLS: readonly string[] = ['send_email', 'reply_email'] as const;
 
 export type ToolTier = 'read' | 'write' | 'destructive' | 'credential' | 'outbound';
 
@@ -139,7 +139,7 @@ export function tierOf(toolName: string): ToolTier {
   // Anchored on the separator on purpose. Without the underscore a future
   // `listen_*`, `checkout_*` or `getaway_*` would be classed read, and so be
   // reachable with a mailcow:read token.
-  if (/^(list|get|check|test|health)(_|$)/.test(toolName)) return 'read';
+  if (toolName === 'search_email_threads' || /^(list|get|check|test|health)(_|$)/.test(toolName)) return 'read';
   return 'write';
 }
 
@@ -268,3 +268,4 @@ export class ToolPolicy {
     };
   }
 }
+

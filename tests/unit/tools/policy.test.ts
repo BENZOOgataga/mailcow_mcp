@@ -244,3 +244,6 @@ describe('ToolPolicy', () => {
     expect(ungated).toEqual([]);
   });
 });
+
+ test('commercial tool scopes preserve read/write and outbound boundaries', () => {expect(scopeFor('search_email_threads')).toBe('mailcow:read');expect(scopeFor('get_email_thread')).toBe('mailcow:read');expect(scopeFor('get_email_attachment')).toBe('mailcow:read');expect(scopeFor('get_email_submission')).toBe('mailcow:read');expect(scopeFor('create_draft')).toBe('mailcow:write');expect(scopeFor('repair_sent_archive')).toBe('mailcow:write');expect(tierOf('reply_email')).toBe('outbound');});
+

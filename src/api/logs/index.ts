@@ -12,6 +12,13 @@ export class LogsAPI {
     );
   }
 
+  /** Recent Postfix syslog entries from Mailcow's service-specific API. */
+  async getPostfixLogs(): Promise<Array<{ message:string; program?:string; time?:string|number }>> {
+    const result=await this.client.get<unknown>('/api/v1/get/logs/postfix/1000');
+    if(!Array.isArray(result)) return [];
+    return result.filter((row):row is {message:string;program?:string;time?:string|number} =>
+      !!row && typeof row==='object' && typeof row.message==='string').slice(0,1000);
+  }
   async getAccessLogs(params?: LogFilter): Promise<MailcowLogEntry[]> {
     const filterParams = { ...params, service: 'access' };
     return this.client.get<MailcowLogEntry[]>(
