@@ -5,7 +5,7 @@ import { EventEmitter } from 'node:events';
 import nodemailer from 'nodemailer';
 import { ImapFlow } from 'imapflow';
 import { MailboxAccess, MailboxAccessConfig } from '../../../src/tools/email/mailbox-access';
-import { ToolContext } from '../../../src/types';
+import { MCPErrorCode, ToolContext } from '../../../src/types';
 
 jest.mock('nodemailer');
 jest.mock('imapflow');
@@ -63,6 +63,74 @@ describe('scoped mailbox access', () => {
     expect(getMailboxLock).toHaveBeenCalledWith('INBOX',{readOnly:true});
     expect(fetch).toHaveBeenCalledWith([4],{uid:true,envelope:true,flags:true,size:true},{uid:true});
     expect(release).toHaveBeenCalled();
+  });
+
+  test('concurrent reads wait in FIFO order and never overlap IMAP connections', async () => {
+    let active = 0, peak = 0;
+    const folders: string[] = [];
+    let unblock!: () => void;
+    const blocked = new Promise<void>(resolve => { unblock = resolve; });
+    const firstSearch = jest.fn().mockImplementation(async () => { await blocked; return []; });
+    const nextSearch = jest.fn().mockResolvedValue([]);
+    (ImapFlow as unknown as jest.Mock).mockImplementation(() => ({
+      on: jest.fn(), connect: jest.fn().mockImplementation(async () => { active++; peak = Math.max(peak, active); }),
+      logout: jest.fn().mockImplementation(async () => { active--; }), close: jest.fn(),
+      getMailboxLock: jest.fn().mockImplementation(async (folder: string) => {
+        folders.push(folder); return { release: jest.fn() };
+      }),
+      mailbox: { readOnly: true, uidValidity: 123n },
+      search: folders.length === 0 ? firstSearch : nextSearch,
+    }));
+    const access = new MailboxAccess({...config, folders: ['INBOX', 'Sent', 'Drafts']});
+    const reads = [access.list({folder:'INBOX'},ctx), access.list({folder:'Sent'},ctx), access.list({folder:'Drafts'},ctx)];
+    await Promise.resolve();
+    expect(ImapFlow).toHaveBeenCalledTimes(1);
+    unblock();
+    expect((await Promise.all(reads)).every(r => r.success)).toBe(true);
+    expect(folders).toEqual(['INBOX', 'Sent', 'Drafts']);
+    expect(peak).toBe(1);
+    expect(active).toBe(0);
+  });
+
+  test('bounds the waiting queue and expires waiting requests before opening connections', async () => {
+    jest.useFakeTimers();
+    try {
+      let unblock!: () => void;
+      const blocked = new Promise<void>(resolve => { unblock = resolve; });
+      (ImapFlow as unknown as jest.Mock).mockImplementation(() => ({
+        on: jest.fn(), connect: jest.fn(), logout: jest.fn(), close: jest.fn(),
+        getMailboxLock: jest.fn().mockResolvedValue({release:jest.fn()}),
+        mailbox:{readOnly:true,uidValidity:123n},
+        search: jest.fn().mockImplementation(async () => { await blocked; return []; }),
+      }));
+      const access = new MailboxAccess(config);
+      const active = access.list({},ctx);
+      const waiting = Array.from({length:8},() => access.list({},ctx));
+      const overflow = await access.list({},ctx);
+      expect(overflow.error?.code).toBe(MCPErrorCode.RATE_LIMIT_ERROR);
+      await jest.advanceTimersByTimeAsync(15_000);
+      for (const result of await Promise.all(waiting)) expect(result.error?.code).toBe(MCPErrorCode.RATE_LIMIT_ERROR);
+      expect(ImapFlow).toHaveBeenCalledTimes(1);
+      unblock();
+      expect((await active).success).toBe(true);
+      expect((await access.list({},ctx)).success).toBe(true);
+      expect(ImapFlow).toHaveBeenCalledTimes(2);
+    } finally { jest.useRealTimers(); }
+  });
+
+  test('a failed connection constructor releases the next queued request', async () => {
+    const ctor = ImapFlow as unknown as jest.Mock;
+    ctor.mockImplementationOnce(() => { throw Error('constructor failed'); });
+    ctor.mockImplementation(() => ({
+      on:jest.fn(),connect:jest.fn(),logout:jest.fn(),close:jest.fn(),
+      getMailboxLock:jest.fn().mockResolvedValue({release:jest.fn()}),
+      mailbox:{readOnly:true,uidValidity:123n},search:jest.fn().mockResolvedValue([]),
+    }));
+    const access = new MailboxAccess(config);
+    const [failed, next] = await Promise.all([access.list({},ctx),access.list({},ctx)]);
+    expect(failed.success).toBe(false);
+    expect(next.success).toBe(true);
+    expect(ctor).toHaveBeenCalledTimes(2);
   });
 
   test('matches complete subject references locally while preserving other IMAP filters', async () => {
